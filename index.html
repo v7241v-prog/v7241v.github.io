@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>이선중</title>
+    <script async src="https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.3/dist/opencv.js" onload="onOpenCvReady()"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        :root { --bg: #09090b; --card: #121214; --item: #1c1c1f; --primary: #3b82f6; --success: #10b981; --orange: #f59e0b; --exp: #eab308; --border: #27272a; }
+        body { font-family: 'Pretendard', sans-serif; background: var(--bg); color: #e4e4e7; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .main-container { max-width: 1000px; width: 100%; display: flex; flex-direction: column; gap: 15px; }
+        .setup-section { width: 100%; display: none; position: relative; border-radius: 20px; overflow: hidden; border: 3px solid var(--primary); background: #000; margin-bottom: 20px; }
+        .setup-section.active { display: block; }
+        video#v { width: 100%; height: auto; display: block; pointer-events: none; }
+        canvas#overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; z-index: 10; }
+        #setupOverlay { position: absolute; top: 15px; left: 15px; z-index: 100; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+        #scopeBox { width: 280px; height: 200px; background: #111; border: 3px solid #fff; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0,0,0,0.8); }
+        #magnifier { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+        #ocr-preview { background: #000; color: var(--exp); padding: 10px; font-weight: 900; text-align: center; font-size: 15px; border-bottom: 1px solid #333; display: none; word-break: break-all; min-height: 20px; }
+        .dashboard { display: grid; grid-template-columns: 1.3fr 1fr; gap: 15px; }
+        .card { background: var(--card); padding: 20px; border-radius: 24px; border: 1px solid var(--border); }
+        .exp-main-val { font-size: 32px; font-weight: 900; color: var(--exp); margin: 5px 0; }
+        .exp-sub-val { font-size: 18px; font-weight: 700; color: #d4d4d8; margin-bottom: 2px; }
+        .info-label { font-size: 11px; color: #71717a; font-weight: bold; }
+        .info-data { font-family: 'Monaco', monospace; font-size: 16px; font-weight: bold; color: #fff; }
+        .buff-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 15px; margin-top: 20px; }
+        .item { background: var(--item); padding: 18px; border-radius: 24px; border: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 10px; position: relative; transition: 0.2s; }
+        .item.match { background: #064e3b; border-color: var(--success); transform: translateY(-5px); }
+        .preview-img { width: 60px; height: 60px; object-fit: contain; cursor: pointer; border: 1px solid #333; border-radius: 8px; }
+        button { border-radius: 12px; border: none; font-weight: 800; cursor: pointer; transition: 0.2s; color: white; padding: 12px; }
+        .btn-blue { background: var(--primary); }
+        .btn-green { background: var(--success); }
+        .btn-exp { background: var(--exp); color: #000; }
+        .btn-gray { background: #27272a; }
+        .btn-red { background: #ef4444; }
+        #pipCanvas { display: none; width: 800px; height: 500px; }
+        #pipVideo { width: 1px; height: 1px; opacity: 0; position: absolute; pointer-events: none; }
+        .vol-container { background: #000; padding: 10px; border-radius: 12px; margin-top: 5px; border: 1px solid #333; }
+        .pip-opt-container { display: flex; align-items: center; gap: 5px; margin-top: 5px; justify-content: flex-end; }
+        .pip-opt-container label { font-size: 10px; color: #71717a; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="main-container" id="mainContainer">
+        <canvas id="pipCanvas" width="800" height="500"></canvas>
+        <video id="pipVideo" muted playsinline loop src="https://www.w3schools.com/html/mov_bbb.mp4"></video>
+
+        <div id="videoSection" class="setup-section">
+            <div id="setupOverlay">
+                <div id="scopeBox">
+                    <div id="ocr-preview">인식 결과 대기 중...</div>
+                    <canvas id="magnifier"></canvas>
+                </div>
+                <button class="btn-green" style="width:280px; pointer-events:auto;" onclick="setMode('none')">설정 완료 ✔</button>
+            </div>
+            <video id="v" autoplay muted playsinline></video>
+            <canvas id="overlay"></canvas>
+        </div>
+
+        <div class="dashboard">
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+                    <span class="info-label">🔥 1시간 예상 효율 (Lv.<span id="cur-lvl-disp">--</span>)</span>
+                    <div style="display:flex; flex-direction:column; align-items:flex-end;">
+                        <button class="btn-blue" style="padding:5px 12px; font-size:11px;" onclick="togglePIP()">📺 PIP 띄우기</button>
+                        <div class="pip-opt-container">
+                            <input type="checkbox" id="showPipTime" checked onchange="save()">
+                            <label for="showPipTime">PIP 현재시간 표시</label>
+                        </div>
+                    </div>
+                </div>
+                <div id="exp-hour-disp" class="exp-main-val">0 [0.00%]</div>
+                <div style="margin-top:15px; padding-top:10px; border-top:1px solid #333;">
+                    <span class="info-label">📊 현재 총 획득량</span>
+                    <div id="exp-total-disp" class="exp-sub-val">0 [0.00%]</div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:20px;">
+                    <div style="text-align:center;"><div class="info-label">사냥 시간</div><div id="exp-time" class="info-data">00:00:00</div></div>
+                    <div style="text-align:center;"><div class="info-label">종료 예정</div><div id="exp-eta" class="info-data" style="color:var(--success);">--:--</div></div>
+                </div>
+                <div style="display:flex; gap:8px; margin-top:15px;">
+                    <button id="expMainBtn" class="btn-exp" style="flex:3.5; font-size:15px;" onclick="handleExpMaster()">측정 시작</button>
+                    <button class="btn-gray" style="flex:1; color:#ef4444;" onclick="resetExpData(true)">↺</button>
+                </div>
+            </div>
+            <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+                <button id="capBtn" class="btn-blue" onclick="toggleCapture()">1. 화면 공유 시작</button>
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px;">
+                    <button class="btn-gray" style="color:var(--orange); font-size:11px;" onclick="setMode('zone')">버프구역</button>
+                    <button class="btn-gray" style="color:var(--exp); font-size:11px;" onclick="setMode('expZone')">EXP구역</button>
+                    <button class="btn-gray" style="color:var(--primary); font-size:11px;" onclick="setMode('lvlZone')">레벨구역</button>
+                </div>
+                <button class="btn-green" onclick="setMode('buff')">✨ 새 버프 등록</button>
+                <button id="masterBtn" class="btn-green" onclick="toggleMaster()">버프알림 ON</button>
+                
+                <div class="vol-container">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                        <span class="info-label" style="color:var(--primary)">📢 TTS 볼륨</span>
+                        <span id="vol-val" style="font-size:11px; color:#fff; font-weight:bold;">50%</span>
+                    </div>
+                    <input type="range" id="ttsVol" min="0" max="100" value="50" style="width:100%; cursor:pointer;" oninput="updateVol(this.value)">
+                </div>
+
+                <div style="display:flex; gap:5px; margin-top:auto;">
+                    <button class="btn-gray" style="font-size:10px; flex:1;" onclick="exportSettings()">💾 저장</button>
+                    <button class="btn-gray" style="font-size:10px; flex:1;" onclick="document.getElementById('fileInput').click()">📂 로드</button>
+                    <input type="file" id="fileInput" style="display:none;" onchange="importSettings(event)" accept=".json">
+                </div>
+            </div>
+        </div>
+        <div id="buffList" class="buff-list"></div>
+    </div>
+
+<script>
+    const expTable = {1:15,2:34,3:57,4:92,5:135,6:372,7:560,8:840,9:1242,10:1716,11:2360,12:3216,13:4200,14:5460,15:7050,16:8840,17:11040,18:13716,19:16680,20:20216,21:24402,22:28980,23:34320,24:40512,25:54900,26:57210,27:63666,28:73080,29:83270,30:95700,31:108480,32:122760,33:138666,34:155540,35:174216,36:194832,37:216600,38:240550,39:266682,40:294216,41:324240,42:356916,43:391160,44:428280,45:468450,46:510420,47:555680,48:604416,49:655200,50:709716,51:748608,52:789631,53:832902,54:878545,55:926689,56:977471,57:1031036,58:1087536,59:1147132,60:1209904,61:1276301,62:1346242,63:1420016,64:1497832,65:1579913,66:1666492,67:1757185,68:1854143,69:1955750,70:2062925,71:2175973,72:2295216,73:2420993,74:2553663,75:2693603,76:2841212,77:2996910,78:3161140,79:3334370,80:3517903,81:3709827,82:3913127,83:4127556,84:4353756,85:4592341,86:4844001,87:5109452,88:5389449,89:5684790,90:5996316,91:6324914,92:6617519,93:7037118,94:7422752,95:7829518,96:8258575,97:8711144,98:9188514,99:9620440,100:10223168,101:10783397,102:11374327,103:11997640,104:12655110,105:13348610,106:14080113,107:14851703,108:15665576,109:16524049,110:17429566,111:18384706,112:19392187,113:20454878,114:21575805,115:22758159,116:24005306,117:25320796,118:26708375,119:28171993,120:29715818,121:31344244,122:33061908,123:34873700,124:36784778,125:38800583,126:40926854,127:43169645,128:45535341,129:48030677,130:50662758,131:53439077,132:56367538,133:59456479,134:62714694,135:66151459,136:69776558,137:73600313,138:77633610,139:81887931,140:86375389,141:91108760,142:96101520,143:101367883,144:106922842,145:112782213,146:118962678,147:125481832,148:132358236,149:139611467,150:147262175,151:155332142,152:163844343,153:172823012,154:182293713,155:192283408,156:202820538,157:213935103,158:225658746,159:238024845,160:251068606,161:264827165,162:279339693,163:294647508,164:310794191,165:327825712,166:345790561,167:364739883,168:384727628,169:405810702,170:428049128,171:451506220,172:476248760,173:502347192,174:529875818,175:558913012,176:589541445,177:621848316,178:655925603,179:691870326,180:729784819,181:769777027,182:811960808,183:856456260,184:903390063,185:952895838,186:1005114529,187:1060194805,188:1118293480,189:1179575962,190:1244216724,191:1312399800,192:1384319309,193:1460180007,194:1540197871,195:1624600714,196:1713628833,197:1807535693,198:1906588648,199:2011069705,200:2121276324};
+
+    let v = document.getElementById('v'), ov = document.getElementById('overlay'), oCtx = ov.getContext('2d');
+    let mag = document.getElementById('magnifier'), mCtx = mag.getContext('2d'), ocrPreview = document.getElementById('ocr-preview');
+    let pCanvas = document.getElementById('pipCanvas'), pCtx = pCanvas.getContext('2d'), pVideo = document.getElementById('pipVideo');
+    let isCv = false, isMaster = true, mode = 'none', voice = null, buffs = [], currentLvl = 0, lastDetectedLvl = 0, editId = null;
+    let mainZone = {x:0, y:0, w:0, h:0}, expZone = {x:0, y:0, w:0, h:0}, lvlZone = {x:0, y:0, w:0, h:0}, tempRoi = {x:0, y:0, w:0, h:0};
+    let sX, sY, mX = 0, mY = 0, isSel = false, refWidth = 0, refHeight = 0;
+    let baseExpPoints = 0, currentExpPoints = 0, offsetExpPoints = 0, expStartTime = null, accumulatedTime = 0, isExpRunning = false, isExpPaused = false, isExpProcessing = false;
+    let ttsVolume = 0.5;
+
+    const setVoice = () => { const vs = window.speechSynthesis.getVoices(); voice = vs.find(v => v.name.includes('Google') && v.lang === 'ko-KR') || vs.find(v => v.lang === 'ko-KR'); };
+    if (speechSynthesis.onvoiceschanged !== undefined) speechSynthesis.onvoiceschanged = setVoice;
+    
+    function speak(t) { 
+        window.speechSynthesis.cancel(); 
+        const u = new SpeechSynthesisUtterance(t); 
+        if (voice) u.voice = voice; 
+        u.rate = 1.2; 
+        u.volume = ttsVolume; 
+        window.speechSynthesis.speak(u); 
+    }
+
+    function updateVol(val) {
+        ttsVolume = val / 100;
+        document.getElementById('vol-val').innerText = val + "%";
+        save();
+    }
+
+    function drawPIP() {
+        const m = 2; pCtx.fillStyle = "#09090b"; pCtx.fillRect(0, 0, pCanvas.width, pCanvas.height); pCtx.textBaseline = "top";
+        
+        // 상단 사냥 시간 및 종료 예정
+        let curSec = 0;
+        if (isExpRunning && !isExpPaused) curSec = (Date.now() - expStartTime + accumulatedTime) / 1000;
+        else if (isExpRunning && isExpPaused) curSec = accumulatedTime / 1000;
+        let timeStr = new Date(Math.floor(curSec) * 1000).toISOString().substr(11, 8);
+        pCtx.textAlign = "left"; pCtx.fillStyle = "#10b981"; pCtx.font = `bold ${34*m}px Monaco`; pCtx.fillText("⏳" + timeStr, 15*m, 5*m);
+        pCtx.textAlign = "right"; pCtx.font = `bold ${28*m}px Monaco`; pCtx.fillText("🏁" + document.getElementById('exp-eta').innerText, 385*m, 5*m);
+        
+        // 1시간 효율
+        pCtx.textAlign = "left"; pCtx.fillStyle = "#eab308"; pCtx.font = `bold ${19*m}px Pretendard`; pCtx.fillText(`🔥 1시간 효율 (Lv.${currentLvl || '--'})`, 15*m, 60*m);
+        pCtx.font = `bold ${38*m}px Monaco`; pCtx.fillText(document.getElementById('exp-hour-disp').innerText, 15*m, 85*m);
+        
+        // 현재 총 획득량 텍스트
+        pCtx.fillStyle = "#ffffff"; pCtx.font = `bold ${17*m}px Pretendard`; pCtx.fillText("📊 현재 총 획득량", 15*m, 145*m);
+        
+        // 실시간 현재 시간 표시 (체크박스 상태 확인)
+        if (document.getElementById('showPipTime').checked) {
+            const now = new Date();
+            const days = ['일','월','화','수','목','금','토'];
+            const dateStr = `${String(now.getMonth()+1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}-${days[now.getDay()]}`;
+            const clockStr = now.toTimeString().split(' ')[0];
+            
+            pCtx.textAlign = "center";
+            pCtx.fillStyle = "#71717a";
+            pCtx.font = `bold ${16*m}px Monaco`;
+            pCtx.fillText("⏰ " + dateStr, 225*m, 128*m); // 위치 소폭 상향
+            pCtx.fillStyle = "#ffffff";
+            pCtx.font = `bold ${22*m}px Monaco`;
+            pCtx.fillText(clockStr, 225*m, 148*m); // 위치 소폭 상향
+        }
+
+        pCtx.textAlign = "left";
+        pCtx.fillStyle = "#ffffff";
+        pCtx.font = `bold ${30*m}px Monaco`; pCtx.fillText(document.getElementById('exp-total-disp').innerText, 15*m, 170*m);
+        
+        // LIVE/IDLE 상태 표시
+        let stateText = "IDLE", stateColor = "#71717a"; if (isExpRunning) { if (isExpPaused) { stateText = "PAUSED"; stateColor = "#f59e0b"; } else { stateText = "LIVE"; stateColor = "#ef4444"; } }
+        pCtx.textAlign = "right"; pCtx.fillStyle = stateColor; pCtx.font = `bold ${26*m}px Monaco`; pCtx.fillText(stateText, 385*m, 130*m);
+        
+        requestAnimationFrame(drawPIP);
+    }
+
+    function updateMediaSession() {
+        if (!('mediaSession' in navigator)) return;
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'EXP 컨트롤러', artist: 'GIMOTEEMO', album: isExpRunning ? (isExpPaused ? '[PAUSED]' : '[LIVE]') : '[IDLE]' });
+        navigator.mediaSession.setActionHandler('play', handleExpMaster);
+        navigator.mediaSession.setActionHandler('pause', handleExpMaster);
+        navigator.mediaSession.setActionHandler('nexttrack', () => resetExpData(false)); 
+        navigator.mediaSession.setActionHandler('previoustrack', () => resetExpData(false)); 
+    }
+
+    async function togglePIP() { try { if (document.pictureInPictureElement) { await document.exitPictureInPicture(); } else { const stream = pCanvas.captureStream(30); pVideo.srcObject = stream; pVideo.onloadedmetadata = async () => { await pVideo.play(); await pVideo.requestPictureInPicture(); updateMediaSession(); }; } } catch (e) { alert("PIP 오류!"); } }
+    function onOpenCvReady() { isCv = true; load(); drawPIP(); setVoice(); }
+
+    async function toggleCapture() {
+        if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; updateCapBtn(false); return; }
+        try {
+            const s = await navigator.mediaDevices.getDisplayMedia({ video: true }); v.srcObject = s;
+            s.getVideoTracks()[0].onended = () => { v.srcObject = null; updateCapBtn(false); };
+            v.onloadedmetadata = () => { v.play(); updateCapBtn(true); setTimeout(() => { syncDimensions(); buffs.forEach(b => initMat(b)); }, 1000); requestAnimationFrame(render); setInterval(scan, 300); setInterval(scanOCR, 1000); };
+        } catch(e){}
+    }
+    function updateCapBtn(a) { const b = document.getElementById('capBtn'); b.innerText = a ? "🛑 화면 공유 중지" : "1. 화면 공유 시작"; b.className = a ? "btn-red" : "btn-blue"; }
+    function syncDimensions() { const c = document.getElementById('mainContainer'); refWidth = c.offsetWidth; refHeight = (refWidth * 9) / 16; ov.width = refWidth; ov.height = refHeight; mag.width = 280; mag.height = 200; }
+    function setMode(m) { mode = (mode === m && m !== 'none') ? 'none' : m; isSel = false; document.getElementById('videoSection').classList.toggle('active', mode !== 'none'); ocrPreview.style.display = (mode === 'expZone' || mode === 'lvlZone') ? 'block' : 'none'; ocrPreview.innerText = "인식 결과 대기 중..."; if (mode !== 'none') { setTimeout(syncDimensions, 100); window.scrollTo({ top: 0, behavior: 'smooth' }); } }
+
+    ov.onmousemove = (e) => { const r = ov.getBoundingClientRect(); mX = e.clientX - r.left; mY = e.clientY - r.top; if (isSel) tempRoi = { x: sX, y: sY, w: mX - sX, h: mY - sY }; };
+    ov.onclick = () => { if (mode === 'none') return; if (!isSel) { sX = mX; sY = mY; isSel = true; tempRoi = { x: sX, y: sY, w: 0, h: 0 }; } else { isSel = false; if (Math.abs(tempRoi.w) < 5 || Math.abs(tempRoi.h) < 5) return; if (mode === 'zone') mainZone = {...tempRoi}; else if (mode === 'expZone') expZone = {...tempRoi}; else if (mode === 'lvlZone') lvlZone = {...tempRoi}; else if (mode === 'buff') capture(); save(); } };
+
+    async function scanOCR() {
+        if (!v.srcObject || refWidth === 0 || isExpProcessing) return;
+        isExpProcessing = true;
+        const sx = v.videoWidth/refWidth, sy = v.videoHeight/refHeight;
+        try {
+            if (lvlZone.w !== 0) {
+                const lc = document.createElement('canvas'); lc.width = Math.abs(lvlZone.w)*sx; lc.height = Math.abs(lvlZone.h)*sy;
+                lc.getContext('2d').drawImage(v, lvlZone.x*sx, lvlZone.y*sy, lvlZone.w*sx, lvlZone.h*sy, 0, 0, lc.width, lc.height);
+                const resLvl = await Tesseract.recognize(lc, 'eng', { tessedit_char_whitelist: '0123456789' });
+                const cl = resLvl.data.text.replace(/[^0-9]/g, '');
+                if (cl) { currentLvl = parseInt(cl); document.getElementById('cur-lvl-disp').innerText = currentLvl; if (mode === 'lvlZone') ocrPreview.innerText = "레벨 인식 성공: " + currentLvl; }
+            }
+            if (expZone.w !== 0) {
+                const ec = document.createElement('canvas'); ec.width = Math.abs(expZone.w)*sx; ec.height = Math.abs(expZone.h)*sy;
+                ec.getContext('2d').drawImage(v, expZone.x*sx, expZone.y*sy, expZone.w*sx, expZone.h*sy, 0, 0, ec.width, ec.height);
+                const resExp = await Tesseract.recognize(ec, 'eng', { tessedit_char_whitelist: '0123456789.[]%,' });
+                const et = resExp.data.text.trim();
+                if (et) {
+                    if (mode === 'expZone') ocrPreview.innerText = "EXP 인식 성공: " + et;
+                    const m = et.match(/(\d+)/);
+                    if (m) {
+                        currentExpPoints = parseInt(m[1]);
+                        if (isExpRunning && !isExpPaused) {
+                            let gPts = offsetExpPoints + (currentExpPoints - baseExpPoints);
+                            let req = expTable[currentLvl] || 1;
+                            let gPct = (gPts / req) * 100;
+                            document.getElementById('exp-total-disp').innerText = `${gPts.toLocaleString()} [${gPct.toFixed(2)}%]`;
+                            let es = (Date.now() - expStartTime + accumulatedTime) / 1000;
+                            if (es > 0) {
+                                let hPts = Math.floor((gPts / es) * 3600);
+                                let hPct = (hPts / req) * 100;
+                                document.getElementById('exp-hour-disp').innerText = `${hPts.toLocaleString()} [${hPct.toFixed(2)}%]`;
+                            }
+                            document.getElementById('exp-time').innerText = new Date(Math.floor(es) * 1000).toISOString().substr(11, 8);
+                        }
+                    }
+                }
+            }
+        } catch(e){} isExpProcessing = false;
+    }
+
+    function handleExpMaster() {
+        const btn = document.getElementById('expMainBtn');
+        if (!isExpRunning) {
+            if (currentExpPoints === 0 || currentLvl === 0) { alert("구역을 먼저 설정해주세요!"); return; }
+            baseExpPoints = currentExpPoints; offsetExpPoints = 0; expStartTime = Date.now(); lastDetectedLvl = currentLvl; accumulatedTime = 0; isExpRunning = true; isExpPaused = false;
+            const n = new Date(); n.setHours(n.getHours()+1); document.getElementById('exp-eta').innerText = n.toLocaleTimeString([], { hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+            btn.innerText = "일시정지 ⏸"; btn.style.background = "var(--orange)"; btn.style.color = "#fff";
+        } else if (!isExpPaused) {
+            accumulatedTime += (Date.now() - expStartTime); isExpPaused = true; btn.innerText = "재개 ▶"; btn.style.background = "var(--success)";
+        } else {
+            expStartTime = Date.now(); isExpPaused = false; btn.innerText = "일시정지 ⏸"; btn.style.background = "var(--orange)";
+        }
+        updateMediaSession();
+    }
+
+    function resetExpData(withConfirm = true) {
+        if(withConfirm && !confirm("모든 측정 데이터를 초기화하시겠습니까?")) return;
+        isExpRunning = false; isExpPaused = false; accumulatedTime = 0; baseExpPoints = 0; currentExpPoints = 0; offsetExpPoints = 0;
+        document.getElementById('exp-total-disp').innerText = "0 [0.00%]"; document.getElementById('exp-hour-disp').innerText = "0 [0.00%]"; document.getElementById('exp-time').innerText = "00:00:00"; document.getElementById('exp-eta').innerText = "--:--";
+        const b = document.getElementById('expMainBtn'); b.innerText = "측정 시작"; b.style.background = "var(--exp)"; b.style.color = "#000";
+        updateMediaSession();
+    }
+
+    function scan() {
+        if (!isCv || !isMaster || !v.srcObject || mainZone.w === 0) return;
+        const sx = v.videoWidth/refWidth, sy = v.videoHeight/refHeight;
+        const c = document.createElement('canvas'); c.width = Math.abs(mainZone.w)*sx; c.height = Math.abs(mainZone.h)*sy;
+        c.getContext('2d').drawImage(v, mainZone.x*sx, mainZone.y*sy, mainZone.w*sx, mainZone.h*sy, 0, 0, c.width, c.height);
+        let src; try { src = cv.imread(c); } catch(e){return;}
+        buffs.forEach(b => {
+            if (!b.tMat || !b.enabled) return;
+            let dst = new cv.Mat(); cv.matchTemplate(src, b.tMat, dst, cv.TM_CCOEFF_NORMED);
+            let res = cv.minMaxLoc(dst);
+            const scEl = document.getElementById(`sc-${b.id}`);
+            if(scEl) { const v = Math.round(res.maxVal*100); scEl.innerText = v+"%"; scEl.style.color = v >= (b.th*100) ? "var(--success)" : "#71717a"; }
+            if (res.maxVal >= b.th && Date.now() - b.last > (b.cd ? 30000 : 8000)) {
+                speak(b.tts); b.last = Date.now();
+                document.getElementById(`card-${b.id}`).classList.add('match');
+                setTimeout(() => document.getElementById(`card-${b.id}`).classList.remove('match'), 1500);
+            }
+            dst.delete();
+        });
+        src.delete();
+    }
+
+    function render() {
+        oCtx.clearRect(0, 0, ov.width, ov.height); oCtx.lineWidth = 2;
+        if (mainZone.w !== 0) { oCtx.strokeStyle = "red"; oCtx.strokeRect(mainZone.x, mainZone.y, mainZone.w, mainZone.h); }
+        if (expZone.w !== 0) { oCtx.strokeStyle = "yellow"; oCtx.strokeRect(expZone.x, expZone.y, expZone.w, expZone.h); }
+        if (lvlZone.w !== 0) { oCtx.strokeStyle = "cyan"; oCtx.strokeRect(lvlZone.x, lvlZone.y, lvlZone.w, lvlZone.h); }
+        if (isSel) { oCtx.lineWidth = 3; oCtx.strokeStyle = "#00ff00"; oCtx.strokeRect(tempRoi.x, tempRoi.y, tempRoi.w, tempRoi.h); }
+        if (mode !== 'none' && v.readyState >= 2) {
+            const z = 4, mw = 280, mh = 200, sw = mw / z, sh = mh / z;
+            const mx = Math.max(0, Math.min(mX, refWidth)), my = Math.max(0, Math.min(mY, refHeight));
+            const sx = v.videoWidth / refWidth, sy = v.videoHeight / refHeight;
+            mCtx.fillStyle = "#111"; mCtx.fillRect(0, 0, mw, mh);
+            mCtx.drawImage(v, (mx - sw/2) * sx, (my - sh/2) * sy, sw * sx, sh * sy, 0, 0, mw, mh);
+            if (isSel) {
+                const zX = (x) => (x - (mx - sw/2)) * z, zY = (y) => (y - (my - sh/2)) * z;
+                mCtx.strokeStyle = "#00ff00"; mCtx.lineWidth = 2; mCtx.strokeRect(zX(tempRoi.x), zY(tempRoi.y), tempRoi.w * z, tempRoi.h * z);
+            }
+            mCtx.strokeStyle = "rgba(255,255,255,0.5)"; mCtx.beginPath(); mCtx.moveTo(mw/2, 0); mCtx.lineTo(mw/2, mh); mCtx.moveTo(0, mh/2); mCtx.lineTo(mw, mh/2); mCtx.stroke();
+        }
+        requestAnimationFrame(render);
+    }
+
+    function setDragLock(el, lock) {
+        const parent = el.closest('.item');
+        if (parent) parent.setAttribute('draggable', lock ? 'false' : 'true');
+    }
+
+    function list() {
+        document.getElementById('buffList').innerHTML = buffs.map((b, idx) => `
+            <div id="card-${b.id}" class="item" draggable="true" ondragstart="draggedIdx=${idx}" ondragover="event.preventDefault()" ondrop="const it = buffs.splice(draggedIdx, 1)[0]; buffs.splice(${idx}, 0, it); list(); save();">
+                <div style="display:flex; width:100%; justify-content:space-between; font-size:16px; color:#3f3f46;">
+                    <span>⠿</span><button style="background:none; color:#71717a; cursor:pointer;" onclick="buffs=buffs.filter(x=>x.id!==${b.id}); list(); save();">×</button>
+                </div>
+                <img src="${b.img}" class="preview-img" onclick="editId=${b.id}; setMode('buff');">
+                <div class="score-num" id="sc-${b.id}">0%</div>
+                <button class="btn-gray" style="padding:6px 15px; font-size:13px; ${b.enabled ? 'background:var(--success);' : ''}" onclick="toggleBuff(${b.id})">${b.enabled ? 'ON' : 'OFF'}</button>
+                <label style="font-size:12px; color:#a1a1aa; cursor:pointer;"><input type="checkbox" ${b.cd ? 'checked' : ''} onchange="buffs.find(x=>x.id===${b.id}).cd=this.checked; save();"> 30초 제한</label>
+                
+                <input type="text" style="width:100%; padding:6px; background:#000; border:1px solid #333; color:#fff; text-align:center; border-radius:8px; font-size:13px;" value="${b.tts}" 
+                    onmouseenter="setDragLock(this, true)" 
+                    onmouseleave="setDragLock(this, false)"
+                    onchange="buffs.find(x=>x.id===${b.id}).tts=this.value; save();">
+                
+                <div style="font-size:11px; color:#71717a; width:100%; display:flex; justify-content:space-between;"><span>민감도</span><span>${Math.round(b.th*100)}%</span></div>
+                <input type="range" min="50" max="100" value="${Math.round(b.th*100)}" 
+                    onmouseenter="setDragLock(this, true)" 
+                    onmouseleave="setDragLock(this, false)"
+                    oninput="buffs.find(x=>x.id===${b.id}).th=this.value/100; this.previousElementSibling.lastElementChild.innerText=this.value+'%'; save();">
+            </div>
+        `).join('');
+    }
+
+    function toggleBuff(id) { const b = buffs.find(x => x.id === id); if(b) { b.enabled = !b.enabled; list(); save(); } }
+    function capture() {
+        const sx = v.videoWidth/refWidth, sy = v.videoHeight/refHeight, c = document.createElement('canvas');
+        c.width = Math.abs(tempRoi.w)*sx; c.height = Math.abs(tempRoi.h)*sy;
+        c.getContext('2d').drawImage(v, tempRoi.x*sx, tempRoi.y*sy, tempRoi.w*sx, tempRoi.h*sy, 0, 0, c.width, c.height);
+        if (editId) { const b = buffs.find(x => x.id === editId); b.img = c.toDataURL(); initMat(b); }
+        else { const b = { id: Date.now(), img: c.toDataURL(), th: 0.90, tts: "버프", last: 0, enabled: true, cd: false }; buffs.push(b); initMat(b); }
+        list(); save(); editId = null;
+    }
+    function initMat(b) { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); if (b.tMat) try { b.tMat.delete(); } catch(e){} b.tMat = cv.imread(c); }; i.src = b.img; }
+    function toggleMaster() { isMaster = !isMaster; const b = document.getElementById('masterBtn'); b.innerText = isMaster ? "버프알림 ON" : "버프알림 OFF"; b.className = isMaster ? "btn-green" : "btn-gray"; }
+    
+    function save() { 
+        localStorage.setItem('macro_v44_data', JSON.stringify({ 
+            ttsVolume, 
+            mainZone, 
+            expZone, 
+            lvlZone, 
+            showPipTime: document.getElementById('showPipTime').checked,
+            buffs: buffs.map(b => ({id:b.id, img:b.img, th:b.th, tts:b.tts, enabled:b.enabled, cd:b.cd})) 
+        })); 
+    }
+    
+    function load() { 
+        const s = localStorage.getItem('macro_v44_data'); 
+        if(s) { 
+            const p = JSON.parse(s); 
+            ttsVolume = p.ttsVolume !== undefined ? p.ttsVolume : 0.5;
+            document.getElementById('ttsVol').value = ttsVolume * 100;
+            document.getElementById('vol-val').innerText = Math.round(ttsVolume * 100) + "%";
+            document.getElementById('showPipTime').checked = p.showPipTime !== undefined ? p.showPipTime : true;
+            mainZone = p.mainZone; expZone = p.expZone; lvlZone = p.lvlZone || {x:0, y:0, w:0, h:0}; 
+            buffs = []; 
+            p.buffs.forEach(d => { const b = { ...d, last: 0, cd: d.cd || false }; buffs.push(b); initMat(b); }); 
+            list(); 
+        } 
+    }
+    
+    function exportSettings() { const d = JSON.stringify({ttsVolume, mainZone, expZone, lvlZone, showPipTime: document.getElementById('showPipTime').checked, buffs: buffs.map(b=>({id:b.id, img:b.img, th:b.th, tts:b.tts, enabled:b.enabled, cd:b.cd}))}); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([d], {type: "application/json"})); a.download = "config.json"; a.click(); }
+    function importSettings(e) { const f = e.target.files[0]; if(!f) return; const r = new FileReader(); r.onload = (e) => { const p = JSON.parse(e.target.result); ttsVolume = p.ttsVolume !== undefined ? p.ttsVolume : 0.5; document.getElementById('ttsVol').value = ttsVolume * 100; document.getElementById('vol-val').innerText = Math.round(ttsVolume * 100) + "%"; document.getElementById('showPipTime').checked = p.showPipTime !== undefined ? p.showPipTime : true; mainZone = p.mainZone; expZone = p.expZone; lvlZone = p.lvlZone || {x:0, y:0, w:0, h:0}; buffs = []; p.buffs.forEach(d => { const b = { ...d, last: 0 }; buffs.push(b); initMat(b); }); list(); save(); }; r.readAsText(f); }
+</script>
+</body>
+</html>
